@@ -16,13 +16,17 @@ on:
         description: "Set by the gateway: 'true' when the tool needs approval."
         required: false
         default: "false"
+      tool:
+        description: "Set by the gateway: the tool this call runs. Shown in the run title for reviewers."
+        required: false
 
 permissions:
   contents: read
   id-token: write # lets the runner prove to the gateway which repo (and environment) it is
 
-# The gateway finds the run for a call by this title, so keep the call ID in it.
-run-name: ${{ inputs.call_id && format('MCP call {0}', inputs.call_id) || 'MCP manifest' }}
+# The gateway finds the run for a call by this title, and the title is all a reviewer sees
+# when asked to approve: keep the call ID and the tool name in it, in this exact format.
+run-name: "${{ inputs.call_id && (inputs.tool && format('MCP call {0}: {1}', inputs.call_id, inputs.tool) || format('MCP call {0}', inputs.call_id)) || 'MCP manifest' }}"
 
 jobs:
   mcp:
@@ -45,6 +49,8 @@ jobs:
         with:
           mode: ${{ inputs.call_id && 'call' || 'manifest' }}
           call-id: ${{ inputs.call_id }}
+          # The runner refuses to run any tool other than the one named in the run title.
+          tool: ${{ inputs.tool }}
           server: server.py:mcp
           # Your gateway's address, set as a repo variable (Settings > Secrets and variables > Actions > Variables).
           gateway-url: ${{ vars.MCP_GATEWAY_URL }}

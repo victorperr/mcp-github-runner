@@ -349,7 +349,7 @@ cat >> .github/workflows/mcp.yml <<'EOF'
 EOF
 git commit -qam "M04: temporary claim step" && git push -q
 ```
-1. In tab 2: `mcp gated_action '{"label": "m04"}'`. **Don't approve it.** Its run title is `MCP call <call-id>` (`gh run list -R $STAGING -L 1`).
+1. In tab 2: `mcp gated_action '{"label": "m04"}'`. **Don't approve it.** Its run title is `MCP call <call-id>: gated_action` (`gh run list -R $STAGING -L 1`).
 2. In a third tab, start a manifest run that runs in `mcp-approval` (so it passes the approval check) and probes that call:
    ```bash
    source ~/staging.env

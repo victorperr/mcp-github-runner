@@ -158,7 +158,7 @@ def test_bad_oidc_tokens(client, app, tmp_path):
                                           repository_id="1", event_name="push")
     assert client.put("/runner/manifest", json={}, headers=auth(wrong_aud)).status_code == 401
     expired = app.state.dev_signer.sign(audience=app.state.settings.oidc_audience, repository="me/demo",
-                                        repository_id="1", event_name="push", ttl=-10)
+                                        repository_id="1", event_name="push", ttl=-300)  # well past the clock-skew leeway
     assert client.put("/runner/manifest", json={}, headers=auth(expired)).status_code == 401
 
 

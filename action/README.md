@@ -7,6 +7,7 @@ Runs one tool call (or uploads the tool list) of a FastMCP server for the MCP Gi
   with:
     mode: ${{ inputs.call_id && 'call' || 'manifest' }}
     call-id: ${{ inputs.call_id }}
+    tool: ${{ inputs.tool }}
     server: server.py:mcp
     gateway-url: ${{ vars.MCP_GATEWAY_URL }}
 ```
@@ -19,6 +20,7 @@ The job needs `permissions: id-token: write`.
 |---|---|---|
 | `mode` | (required) | `manifest` uploads the tool list; `call` runs one tool call |
 | `call-id` | `""` | Call ID sent by the gateway (required in `call` mode) |
+| `tool` | `""` | Tool named in the run title (the workflow's `tool` input). The runner refuses any other tool, and refuses tools that need approval when this is empty |
 | `server` | `server.py` | FastMCP server as `path/to/file.py[:attr]` |
 | `working-directory` | `.` | Folder with `pyproject.toml` / `uv.lock` / `requirements.txt` |
 | `gateway-url` | (required) | Gateway base URL (must be `https://`). Usually `${{ vars.MCP_GATEWAY_URL }}` |

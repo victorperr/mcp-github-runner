@@ -24,7 +24,10 @@ from .store import ServerRecord
 
 logger = logging.getLogger(__name__)
 
-RUN_TITLE = "MCP call {call_id}"  # must match run-name in the template workflow
+# Run titles; they must match run-name in the template workflow. The tool name is in the
+# title because the title is all a reviewer sees when asked to approve a run.
+RUN_TITLE = "MCP call {call_id}: {tool}"
+LEGACY_RUN_TITLE = "MCP call {call_id}"  # workflows without the `tool` input (ungated tools only)
 MANIFEST_RUN_TITLE = "MCP manifest"  # run-name of a dispatch run with no call_id
 ENV_CHECK_TTL = 60  # seconds a passing approval-environment check is trusted
 RUN_LOOKUP_SKEW = 120  # seconds of clock difference tolerated when finding a call's run
@@ -45,7 +48,9 @@ class RunInfo:
 
 
 class Dispatcher(Protocol):
-    async def dispatch(self, server: ServerRecord, call_id: str, approval_env: str | None = None) -> None: ...
+    async def dispatch(
+        self, server: ServerRecord, call_id: str, approval_env: str | None = None, tool: str | None = None
+    ) -> None: ...
 
     async def run_status(self, server: ServerRecord, call_id: str) -> RunInfo | None: ...
 
@@ -84,6 +89,7 @@ class GitHubAppDispatcher:
         self._token_locks: dict[tuple[int, str], asyncio.Lock] = {}
         self._env_ok: dict[tuple[str, str], float] = {}
         self._run_ids: dict[str, int] = {}
+        self._titles: dict[str, str] = {}  # call_id -> title of the run dispatched for it
         self._dispatched_at: dict[str, float] = {}
 
     async def aclose(self) -> None:
@@ -91,6 +97,7 @@ class GitHubAppDispatcher:
 
     def forget(self, call_id: str) -> None:
         self._run_ids.pop(call_id, None)
+        self._titles.pop(call_id, None)
         self._dispatched_at.pop(call_id, None)
 
     def _app_jwt(self) -> str:
@@ -171,18 +178,43 @@ class GitHubAppDispatcher:
             )
         self._env_ok[key] = time.time() + ENV_CHECK_TTL
 
-    async def dispatch(self, server: ServerRecord, call_id: str, approval_env: str | None = None) -> None:
+    async def dispatch(
+        self, server: ServerRecord, call_id: str, approval_env: str | None = None, tool: str | None = None
+    ) -> None:
         token = await self._installation_token(server)
         if approval_env:
             await self._check_approval_environment(server, approval_env, token)
         workflow_file = Path(server.workflow_path).name
         ref = server.ref.removeprefix("refs/heads/")
+        inputs = {"call_id": call_id, "approval": "true" if approval_env else "false"}
+
+        async def start(inputs: dict[str, str]) -> httpx.Response:
+            return await self._http.post(
+                f"/repos/{server.owner}/{server.repo}/actions/workflows/{workflow_file}/dispatches",
+                headers={"Authorization": f"Bearer {token}"},
+                json={"ref": ref, "inputs": inputs},
+            )
+
         self._dispatched_at[call_id] = time.time()
-        r = await self._http.post(
-            f"/repos/{server.owner}/{server.repo}/actions/workflows/{workflow_file}/dispatches",
-            headers={"Authorization": f"Bearer {token}"},
-            json={"ref": ref, "inputs": {"call_id": call_id, "approval": "true" if approval_env else "false"}},
-        )
+        self._titles[call_id] = LEGACY_RUN_TITLE.format(call_id=call_id)
+        if tool:
+            r = await start({**inputs, "tool": tool})
+            if r.status_code == 422 and "nexpected input" in r.text:
+                # The repo's workflow predates the `tool` input, so the run title can't name the tool.
+                if approval_env:
+                    # Fail closed: a reviewer would be asked to approve without knowing what.
+                    raise DispatchError(
+                        f"'{tool}' needs approval, but the workflow in {server.full_name} has no `tool` input, "
+                        "so reviewers could not see which tool they approve. Update "
+                        f"{server.workflow_path} from the current template, then retry.",
+                        approval=True,
+                    )
+                logger.warning("%s: workflow has no `tool` input; run titles won't name the tool", server.full_name)
+                r = await start(inputs)
+            else:
+                self._titles[call_id] = RUN_TITLE.format(call_id=call_id, tool=tool)
+        else:
+            r = await start(inputs)
         if r.status_code >= 400:
             if r.status_code in (401, 403, 404):
                 self._installations.pop(server.repository_id, None)
@@ -210,7 +242,9 @@ class GitHubAppDispatcher:
                     headers=auth,
                 )
                 r.raise_for_status()
-                title = RUN_TITLE.format(call_id=call_id)
+                title = self._titles.get(call_id)
+                if title is None:
+                    return None
                 run = next((w for w in r.json().get("workflow_runs", []) if w.get("display_title") == title), None)
                 if run is None:
                     return None
@@ -252,8 +286,12 @@ class GitHubAppDispatcher:
 
         Binds a call to one run: a leaked OIDC token from another run of the same
         workflow can't claim it. Any doubt (API error, mismatch) means no.
+
+        The title must be the one dispatched, tool name included, so the run a
+        reviewer approved as "MCP call <id>: <tool>" can only ever run that tool.
         """
-        return await self._run_has_title(server, run_id, RUN_TITLE.format(call_id=call_id))
+        title = self._titles.get(call_id)  # None: this process didn't dispatch the call
+        return title is not None and await self._run_has_title(server, run_id, title)
 
     async def verify_manifest_run(self, server: ServerRecord, run_id: str) -> bool:
         """Ask GitHub whether this dispatch run is a manual manifest upload, not a tool call.
@@ -289,7 +327,9 @@ class LocalDispatcher:
         self._tasks: set[asyncio.Task] = set()
         self._action_dir = str(Path(__file__).resolve().parents[2] / "action")
 
-    async def dispatch(self, server: ServerRecord, call_id: str, approval_env: str | None = None) -> None:
+    async def dispatch(
+        self, server: ServerRecord, call_id: str, approval_env: str | None = None, tool: str | None = None
+    ) -> None:
         self._run_counter += 1
         self._runs[call_id] = f"local-{self._run_counter}"
         if approval_env:
@@ -312,6 +352,7 @@ class LocalDispatcher:
             "--call-id", call_id,
             "--gateway", self._gateway_url,
             "--server", self._server_spec,
+            *(("--expected-tool", tool) if tool else ()),
             cwd=self._server_dir or None,
             env=env,
             stdout=asyncio.subprocess.PIPE,

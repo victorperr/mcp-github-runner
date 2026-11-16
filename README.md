@@ -92,7 +92,7 @@ The full threat model, every control and the denial codes are in **[docs/securit
 
 - **Ordered policy checks before any run starts** (tool → argument size → schema → hourly rate → concurrency), configured per repo in [`mcp-runner.toml`](template/mcp-runner.toml) and clamped to the gateway's caps. Unknown keys or tool names are errors, never ignored.
 - **Approval is enforced twice.** The gateway requires the approval-environment claim in the runner's OIDC token, and the runner re-checks it from its own token, so even a compromised gateway can't run a gated tool without a reviewer.
-- **Each call is bound to its run.** GitHub must confirm the claiming run was started for that call.
+- **Each call is bound to its run.** GitHub must confirm the claiming run was started for that call. The run title names the tool (`MCP call <id>: <tool>`), so reviewers see what they approve, and the runner refuses any other tool.
 - **Tool code never sees runner credentials.** OIDC and runtime tokens and the client token are removed before user code loads, and checkout leaves no git credentials behind.
 - **Secret values are redacted from results**, and results are size-capped.
 - **Supply chain**: pinned action SHAs, `uv sync --locked`, `python -P`.

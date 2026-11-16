@@ -139,6 +139,8 @@ def _execute(args: argparse.Namespace, call: dict[str, Any], claims: dict[str, A
         return _run_tool_process("call", args, {
             "tool": call.get("tool"),
             "arguments": call.get("arguments"),
+            # From the workflow's `tool` input (shown in the run title), not from the gateway.
+            "expected_tool": args.expected_tool,
             # From our own OIDC token, not from the gateway.
             "environment": claims.get("environment"),
         })["result"]
@@ -208,6 +210,8 @@ def main(argv: list[str] | None = None) -> int:
             p.add_argument("--dry-run", action="store_true", help="print the manifest only")
         else:
             p.add_argument("--call-id", required=True)
+            p.add_argument("--expected-tool", default=os.environ.get("MCP_EXPECTED_TOOL", ""),
+                           help="tool named in the run title; the call is refused if the gateway asks for another")
     args = parser.parse_args(argv)
 
     if not args.gateway and not getattr(args, "dry_run", False):

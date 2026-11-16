@@ -13,6 +13,10 @@ inputs:
     description: "Call ID sent by the gateway (required for mode 'call')."
     required: false
     default: ""
+  tool:
+    description: "Tool named in the run title (the workflow's 'tool' input). The runner refuses any other tool, and refuses gated tools when this is empty."
+    required: false
+    default: ""
   server:
     description: "FastMCP server as 'path/to/file.py[:attr]'."
     required: false
@@ -83,6 +87,7 @@ runs:
         MCP_SERVER: ${{ inputs.server }}
         MCP_MODE: ${{ inputs.mode }}
         MCP_CALL_ID: ${{ inputs.call-id }}
+        MCP_EXPECTED_TOOL: ${{ inputs.tool }}
         MCP_APPROVAL_ENVIRONMENT: ${{ inputs.approval-environment }}
         MCP_POLICY_FILE: ${{ inputs.policy-file }}
         MCP_REDACT_ENV: ${{ inputs.redact-env }}

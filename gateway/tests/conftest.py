@@ -12,6 +12,7 @@ TEMPLATE_DIR = Path(__file__).resolve().parents[2] / "template"
 class RecordingDispatcher:
     def __init__(self, statuses=None):
         self.calls: list[tuple[str, str | None]] = []
+        self.tools: list[str | None] = []
         self.statuses = list(statuses or [])  # RunInfo values returned by run_status, in order
         self.verify = True
         self.verify_manifest = False
@@ -22,8 +23,9 @@ class RecordingDispatcher:
             raise self.installed
         return self.installed
 
-    async def dispatch(self, server, call_id, approval_env=None):
+    async def dispatch(self, server, call_id, approval_env=None, tool=None):
         self.calls.append((call_id, approval_env))
+        self.tools.append(tool)
 
     async def run_status(self, server, call_id):
         return self.statuses.pop(0) if self.statuses else None

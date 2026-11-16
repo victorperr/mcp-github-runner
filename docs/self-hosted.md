@@ -135,7 +135,7 @@ def restart_service(name: str) -> str:
 ### How it works
 
 1. When the server's tool list is uploaded, the gateway records which tools are tagged.
-2. A call to a tagged tool starts the workflow with `approval: true`. The job then uses the `mcp-approval` environment, so GitHub holds it until a required reviewer approves.
+2. A call to a tagged tool starts the workflow with `approval: true`. The job then uses the `mcp-approval` environment, so GitHub holds it until a required reviewer approves. The run is titled `MCP call <id>: <tool>`, so the reviewer sees which tool they approve. The gateway only hands the call to a run with exactly that title, and the runner refuses any other tool (`-32014`). **Arguments are not shown to the reviewer**: they never go through GitHub.
 3. Meanwhile the MCP client sees progress messages such as *"Waiting for approval in the 'mcp-approval' environment: https://github.com/…/actions/runs/…"*, with the link reviewers need.
 4. After approval, GitHub adds `environment: mcp-approval` to the job's OIDC token. **The gateway checks that claim** before it hands over the call. A job that skipped the environment (for example because someone edited the workflow) gets `403 requires approval`.
 5. Before dispatching, the gateway also checks that the environment exists, has **required reviewers**, and doesn't let administrators bypass them. If any of that is missing, the call fails right away ("fail closed"), instead of running without approval.
@@ -174,7 +174,7 @@ Some MCP clients stop waiting long before 15 minutes. The gateway's progress not
 - [ ] **Separate credentials per MCP repo**, all least-privileged. Destructive credentials only in environment secrets.
 - [ ] **Network egress limited** to GitHub, the gateway, your package index and the services the tools need.
 - [ ] **A long, random `MCP_CLIENT_TOKEN`**, rotated when someone with access leaves (update the secret, then push or re-run the manifest job).
-- [ ] **Read the run logs** now and then. Every call is a workflow run titled `MCP call <id>` with the tool name. Arguments are not logged.
+- [ ] **Read the run logs** now and then. Every call is a workflow run titled `MCP call <id>: <tool>`. Arguments are not logged.
 
 ---
 

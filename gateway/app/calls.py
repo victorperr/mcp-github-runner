@@ -97,7 +97,7 @@ class CallBroker:
         audit("call.created", repo=server.full_name, call_id=call_id, tool=tool, approval_env=approval_env)
         try:
             try:
-                await self.dispatcher.dispatch(server, call_id, approval_env)
+                await self.dispatcher.dispatch(server, call_id, approval_env, tool)
             except DispatchError as exc:
                 self.store.finish_call(call_id, "failed", from_status=("pending",))
                 code = Code.APPROVAL_UNAVAILABLE if exc.approval else Code.DISPATCH_FAILED
@@ -148,6 +148,11 @@ class CallBroker:
                 if heartbeat is not None:
                     await heartbeat(elapsed, describe(info, approval_env, elapsed))
         finally:
+            # Reached with the call still open only when the client went away (cancelled
+            # request, closed connection). Close it, or it counts against
+            # max_concurrent_calls until the gateway restarts. A no-op on every other path.
+            if self.store.finish_call(call_id, "abandoned", from_status=("pending", "running")):
+                audit("call.abandoned", repo=server.full_name, call_id=call_id)
             self._waiters.pop(call_id, None)
             self.dispatcher.forget(call_id)
             if not future.done():
