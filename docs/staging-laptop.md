@@ -6,7 +6,7 @@ Every command runs in the **Ubuntu terminal**. Each line is its own command unle
 
 - [One-time setup](#one-time-setup) (steps 0–5)
 - [Every test session](#every-test-session)
-- [Manual cases M01–M19](#manual-cases-m01m19)
+- [Manual cases M01–M22](#manual-cases-m01m22)
 
 ---
 
@@ -271,7 +271,22 @@ sudo rm -rf /opt/mcp-gateway/app && sudo cp -r $REPO/gateway/app /opt/mcp-gatewa
 sudo cp $REPO/gateway/requirements.txt /opt/mcp-gateway/ && sudo -u gateway /opt/mcp-gateway/venv/bin/pip install -q --require-hashes -r /opt/mcp-gateway/requirements.txt
 ```
 
-**Testing an unmerged action version:** in `~/mcp-runner-staging/.github/workflows/mcp.yml`, change `victorperr/mcp-github-runner/action@main` to `@<branch>`, commit, push.
+**Testing an unmerged action version:** in `~/mcp-runner-staging/.github/workflows/mcp.yml`, change `victorperr/mcp-github-runner/action@main` to `@<branch>`, commit, push. The branch must be pushed to GitHub first: the runner downloads the action from there, not from your checkout.
+
+**Testing a new workflow version** (when `staging/workflow-mcp.yml` changed in this repo): copy it over the staging repo's workflow and push. Add the `sed` line while the action version under test is still on a branch.
+```bash
+source ~/staging.env && cd ~/mcp-runner-staging
+cp $REPO/staging/workflow-mcp.yml .github/workflows/mcp.yml
+sed -i 's|mcp-github-runner/action@main|mcp-github-runner/action@<branch>|' .github/workflows/mcp.yml   # only before the merge
+git commit -qam "Update the workflow" && git push -q
+gh run list -R $STAGING -L 1                         # wait for "MCP manifest" ✓
+```
+
+**The gateway, the action and the workflow go together.** A gateway that names the tool in run titles needs a workflow with the `tool` input, and the other way round: with only one of them updated, calls to tools that need approval are refused (`-32006` from the gateway, or `-32014` from the runner). Update all three, then check:
+```bash
+mcp add '{"a": 1, "b": 2}'                           # 3
+gh run list -R $STAGING -L 1                         # the title ends with ": add"
+```
 
 **Useful while testing:**
 ```bash
@@ -280,11 +295,11 @@ gh run view <run-id> -R $STAGING --log-failed        # why a run failed
 gh run cancel <run-id> -R $STAGING
 ```
 
-Approving a gated call: `mcp` prints *"Waiting for approval … https://github.com/…/actions/runs/…"*. Open the link → **Review deployments** → tick `mcp-approval` → **Approve and deploy** (or **Reject**).
+Approving a gated call: `mcp` prints *"Waiting for approval … https://github.com/…/actions/runs/…"*. Open the link. The run's title is `MCP call <id>: <tool>`: check it names the tool you expect, then **Review deployments** → tick `mcp-approval` → **Approve and deploy** (or **Reject**).
 
 ---
 
-## Manual cases M01–M19
+## Manual cases M01–M22
 
 Expected results are in [testing.md](testing.md#manual-cases-scripted-steps-before-every-release). Every case starts in tab 2 with:
 
@@ -571,6 +586,34 @@ Expected: the manifest run fails with `403 … does not accept servers from this
 sudo sed -i "s/^GATEWAY_ALLOWED_OWNERS=.*/GATEWAY_ALLOWED_OWNERS=$OWNER/" /opt/mcp-gateway/gateway.env
 ```
 Restart the gateway, then `git commit -q --allow-empty -m "Re-register" && git push -q` and wait for ✓.
+
+### M20 Abandoned calls
+
+The staging limit is 3 calls at once. Three times in a row, start a gated call and press **Ctrl+C** as soon as the approval link appears:
+```bash
+mcp gated_action '{"label": "m20"}'      # Ctrl+C at "Waiting for approval"; do this 3 times
+mcp add '{"a": 1, "b": 2}'
+```
+Expected: three `call.abandoned` lines in the gateway tab; `add` returns `3` and is not refused with `-32005`. Then reject the three waiting runs (or `gh run cancel <run-id> -R $STAGING`); approving one instead must fail with `409`.
+
+### M21 The approval page names the tool
+
+```bash
+mcp gated_action '{"label": "m21"}'
+```
+Open the approval link. Expected: the run is titled `MCP call <call-id>: gated_action`. Approve it; the tool runs and `mcp` prints its result.
+
+### M22 A run titled for another tool
+
+1. Tab 2: `mcp gated_action '{"label": "m22"}'`. **Don't approve it.** Note its call ID from the run title (`gh run list -R $STAGING -L 1`).
+2. In a third tab, start a second run for the same call that claims to be the harmless `add` tool, and approve **that** one:
+   ```bash
+   source ~/staging.env
+   gh workflow run mcp.yml -R $STAGING -f call_id=<call-id> -f approval=true -f tool=add
+   gh run list -R $STAGING -L 1           # "MCP call <call-id>: add": approve it in the browser
+   gh run view <run-id> -R $STAGING --log-failed | grep "not started for this call"
+   ```
+Expected: `403 This run was not started for this call`; `gated_action` does not run. Reject the first run.
 
 ### After the session
 

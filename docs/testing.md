@@ -7,7 +7,7 @@ This is the test plan for taking MCP GitHub Runner from a tested prototype to so
 | L0 Static | Code and workflows follow safe patterns; no vulnerable dependencies; the gateway image builds and starts | CI `lint`, `audit` and `image` jobs | ✅ green in CI on `main`, and locally |
 | L1 Unit | Each module's logic, including the policy rules | CI `test` job | ✅ 169 tests, coverage 89% runner / 94% gateway (gates 85% / 90%) |
 | L2 Local end to end | Real gateway, runner and MCP client, no GitHub | CI `test` job (`gateway/tests/test_e2e.py`) | ✅ passes |
-| L3 Staging on real GitHub | Approvals, OIDC claims, run binding and runners on real infrastructure | `staging.yml` (manual) + manual cases | 🟡 automated S01–S15 pass; manual M01–M19 not run |
+| L3 Staging on real GitHub | Approvals, OIDC claims, run binding and runners on real infrastructure | `staging.yml` (manual) + manual cases | 🟡 automated S01–S15 pass; manual M01–M22 not run |
 | L4 Security | Someone actively trying to break it | Fuzzing + manual pentest | ❌ not run |
 | L5 Load and reliability | Behaviour under traffic, restarts, outages | Load script + chaos cases | ❌ not run |
 | L6 Pilot | Real customers get value | 2–3 design partners | ❌ not started |
@@ -134,6 +134,9 @@ Run with **Actions → Staging tests → Run workflow**, or locally with `python
 | M17 Gateway restart mid-call | Call `sleep(120)`, restart the gateway after 20 s, then make 4 quick `add` calls | First call errors (no hang); audit `calls.recovered`; the `add` calls aren't refused with `-32005` |
 | M18 Owner allowlist | Set `GATEWAY_ALLOWED_OWNERS` to another owner, restart, push the staging repo | Manifest job fails with `403 … does not accept servers from this owner`. Restore |
 | M19 App not installed | Create a second private repo from the staging files **without** installing the App, push | Manifest job fails with `403 Install the MCP GitHub Runner app …` |
+| M20 Abandoned calls | Start `gated_action` and stop the client while it waits for approval, 3 times (the staging limit); then call `add` | Audit `call.abandoned` ×3; `add` works, no `-32005`; approving one of the abandoned runs fails with `409` |
+| M21 Approval page names the tool | Call `gated_action`, open the approval link | Run titled `MCP call <id>: gated_action`; after approval the tool runs |
+| M22 Run titled for another tool | While `gated_action` waits, manually dispatch `call_id=<id> approval=true tool=add` and approve that run | `403 This run was not started for this call`; `gated_action` does not run |
 
 M13 step (temporary, after the action step in the staging repo's `mcp.yml`). It does from a tool-call job what an attacker with that job's OIDC token would try: replace the client token. The gateway must refuse it, because GitHub reports the run as `MCP call …`, not `MCP manifest`:
 
@@ -206,7 +209,7 @@ A version can be sold only when **every** gate is green.
 |---|---|---|
 | G0 | L0–L2 green in CI on `main` | ✅ |
 | G1 | No ignored vulnerabilities: **upgrade to fastmcp ≥ 3.2** | ❌ |
-| G2 | L3 staging: S01–S15 and M01–M19 pass; latency recorded | 🟡 S01–S15 pass (2026-11-06); manual cases and latency open |
+| G2 | L3 staging: S01–S15 and M01–M22 pass; latency recorded | 🟡 S01–S15 pass (2026-11-06); manual cases and latency open |
 | G3 | Client matrix: 3+ clients pass all steps | ❌ |
 | G4 | L4: no open high/critical findings; IP rate limiting on the MCP endpoint | ❌ |
 | G5 | L5 targets met; gateway runs on a highly available setup (Postgres + Redis instead of SQLite + memory) | ❌ |
@@ -217,7 +220,7 @@ Until G2 passes, describe the product as a **preview**. Until G7, don't take pay
 
 ### What remains, in order
 
-1. **G2:** run M01–M19 with [staging-laptop.md](staging-laptop.md#manual-cases-m01m19); record latency and results in the [results log](#results-log).
+1. **G2:** run M01–M22 with [staging-laptop.md](staging-laptop.md#manual-cases-m01m22); record latency and results in the [results log](#results-log).
 2. **G1:** upgrade to fastmcp ≥ 3.2 on a branch, rerun L0–L3, then remove the ignored vulnerabilities from `ci.yml` and this file.
 3. **Product decision, approvals on private repos:** GitHub only allows required reviewers on private repos with GitHub Enterprise (seen in staging, 2026-11-06). Customers on other plans can't use gated tools from a private repo, and [self-hosted.md](self-hosted.md#4-hardening-checklist) rightly forbids self-hosted runners on public repos. Decide before selling: target Enterprise customers, implement approval in the gateway itself, or document gated tools as Enterprise-only.
 4. **G3:** client matrix with at least 3 clients.
