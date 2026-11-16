@@ -79,3 +79,17 @@ def test_token_without_kid_or_garbage_is_rejected(key):
     no_kid = jwt.encode({"iss": GITHUB_ISSUER}, key, algorithm="RS256")
     with pytest.raises(OIDCError, match="no key ID"):
         verifier.verify(no_kid)
+
+
+def test_small_clock_differences_are_tolerated(key):
+    # A gateway clock slightly behind or ahead of GitHub must not reject every token.
+    now = int(time.time())
+    with respx.mock:
+        respx.get(GITHUB_JWKS_URL).respond(json=jwks(key))
+        verifier = OIDCVerifier(AUD)
+        assert verifier.verify(token(key, iat=now + 30, exp=now + 330)).run_id == "5"
+        assert verifier.verify(token(key, iat=now - 330, exp=now - 30)).run_id == "5"
+        with pytest.raises(OIDCError, match="expired"):
+            verifier.verify(token(key, iat=now - 600, exp=now - 300))
+        with pytest.raises(OIDCError):
+            verifier.verify(token(key, iat=now + 300, exp=now + 600))

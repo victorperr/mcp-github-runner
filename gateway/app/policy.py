@@ -40,7 +40,7 @@ class Code(IntEnum):
     DISPATCH_FAILED = -32007
     TIMEOUT = -32008
     RUN_ENDED_WITHOUT_RESULT = -32009
-    # -32011..-32013 are used by the runner (mcp_runner/__main__.py)
+    # -32011..-32014 are used by the runner (mcp_runner/__main__.py)
 
 
 @dataclass(frozen=True)

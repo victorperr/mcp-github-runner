@@ -30,7 +30,7 @@ CREATE TABLE IF NOT EXISTS calls (
     repository_id     TEXT NOT NULL,
     tool              TEXT NOT NULL,
     arguments_json    TEXT,
-    status            TEXT NOT NULL,   -- pending | running | done | failed | timeout
+    status            TEXT NOT NULL,   -- pending | running | done | failed | timeout | abandoned
     approval_env      TEXT,            -- GitHub Environment the run must be in, if the tool needs approval
     run_id            TEXT,
     created_at        REAL NOT NULL,

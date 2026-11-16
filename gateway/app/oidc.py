@@ -22,6 +22,9 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 GITHUB_ISSUER = "https://token.actions.githubusercontent.com"
 GITHUB_JWKS_URL = f"{GITHUB_ISSUER}/.well-known/jwks"
 DEV_ISSUER = "mcp-github-runner-dev"
+# Seconds of clock difference with GitHub tolerated on iat/exp. Without it, a gateway
+# clock one second behind GitHub rejects every token as "not yet valid".
+CLOCK_SKEW_LEEWAY = 60
 
 logger = logging.getLogger(__name__)
 
@@ -133,6 +136,7 @@ class OIDCVerifier:
                 algorithms=["RS256"],
                 audience=self.audience,
                 issuer=self.issuer,
+                leeway=CLOCK_SKEW_LEEWAY,
                 options={"require": ["exp", "iat", "iss", "aud"]},
             )
         except jwt.PyJWTError as exc:

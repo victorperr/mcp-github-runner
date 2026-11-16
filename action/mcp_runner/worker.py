@@ -19,7 +19,7 @@ from typing import Any
 from .loader import LoadError, load_server
 from .manifest import build_manifest
 from .policy import PolicyError, load_policy
-from .results import RUNNER_APPROVAL_MISSING, RUNNER_TOOL_NOT_ALLOWED, refusal
+from .results import RUNNER_APPROVAL_MISSING, RUNNER_TOOL_MISMATCH, RUNNER_TOOL_NOT_ALLOWED, refusal
 from .security import scrub_environment
 
 
@@ -42,7 +42,21 @@ async def _call(req: dict[str, Any]) -> dict[str, Any]:
     # 1. The tool must be one this repo publishes (exists and passes tools.allow).
     if tool not in published:
         return refusal(RUNNER_TOOL_NOT_ALLOWED, f"tool '{tool}' is not published by this server")
-    # 2. Gated tools only run in a job that passed the approval environment.
+    # 2. The tool must be the one in the run title (the workflow's `tool` input), which
+    #    is what a reviewer saw. A gated tool never runs from a run that didn't name it.
+    expected = req.get("expected_tool") or ""
+    if expected and expected != tool:
+        return refusal(
+            RUNNER_TOOL_MISMATCH,
+            f"this run was started for tool '{expected}', but the gateway asked for '{tool}'",
+        )
+    if tool in manifest["approval_required"] and not expected:
+        return refusal(
+            RUNNER_TOOL_MISMATCH,
+            f"tool '{tool}' requires approval, but the workflow didn't pass the `tool` input, so reviewers "
+            "couldn't see which tool they approved. Update the workflow from the current template",
+        )
+    # 3. Gated tools only run in a job that passed the approval environment.
     #    The environment comes from the supervisor's own OIDC token.
     if tool in manifest["approval_required"]:
         env = (req.get("environment") or "").lower()

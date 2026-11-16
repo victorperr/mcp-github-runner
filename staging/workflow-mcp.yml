@@ -11,12 +11,14 @@ on:
       approval:
         required: false
         default: "false"
+      tool:
+        required: false
 
 permissions:
   contents: read
   id-token: write
 
-run-name: ${{ inputs.call_id && format('MCP call {0}', inputs.call_id) || 'MCP manifest' }}
+run-name: "${{ inputs.call_id && (inputs.tool && format('MCP call {0}: {1}', inputs.call_id, inputs.tool) || format('MCP call {0}', inputs.call_id)) || 'MCP manifest' }}"
 
 jobs:
   mcp:
@@ -33,6 +35,7 @@ jobs:
         with:
           mode: ${{ inputs.call_id && 'call' || 'manifest' }}
           call-id: ${{ inputs.call_id }}
+          tool: ${{ inputs.tool }}
           server: server.py:mcp
           gateway-url: ${{ vars.MCP_GATEWAY_URL }}
         env:

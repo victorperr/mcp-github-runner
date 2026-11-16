@@ -54,14 +54,15 @@ Several ideas come from [GitHub Agentic Workflows](https://github.com/github/gh-
 | Control | Where |
 |---|---|
 | GitHub App installation token scoped to the one repo | `GitHubAppDispatcher._installation_token` |
-| Only the call ID and an `approval` flag go into workflow inputs; arguments never do | `GitHubAppDispatcher.dispatch` |
+| Only the call ID, the tool name and an `approval` flag go into workflow inputs; arguments never do | `GitHubAppDispatcher.dispatch` |
+| **Reviewers see what they approve.** The run is titled `MCP call <id>: <tool>`. A gated tool is not dispatched to a workflow that has no `tool` input (older template), because its title could not name the tool | `GitHubAppDispatcher.dispatch` |
 | **Fail closed on approval:** a gated tool is never dispatched unless the environment exists, has required reviewers and doesn't let admins bypass them (`can_admins_bypass: false`). A passing check is trusted for 60 s | `GitHubAppDispatcher._check_approval_environment` |
 
 ### (3) Runner → gateway
 
 | Control | Where |
 |---|---|
-| OIDC token verified: GitHub issuer, signature (JWKS), audience, expiry | `gateway/app/oidc.py` |
+| OIDC token verified: GitHub issuer, signature (JWKS), audience, expiry (60 s of clock difference tolerated) | `gateway/app/oidc.py` |
 | The audience is the gateway's own URL by default (on both sides), so a token sent to another deployment (staging, self-hosted, or a malicious one) can't be replayed here | `config.Settings.oidc_audience`, `gateway_client.default_audience` |
 | GitHub's signing keys are cached and refreshed at most once a minute, so tokens with made-up key IDs can't make the gateway call GitHub on every request | `oidc.JWKSCache` |
 | First registration only for repos that installed the gateway's GitHub App, and only for owners in `GATEWAY_ALLOWED_OWNERS` when set. Fails closed (`503`) if GitHub can't be asked | `runner_api.put_manifest`, `GitHubAppDispatcher.is_installed` |
@@ -69,9 +70,10 @@ Several ideas come from [GitHub Agentic Workflows](https://github.com/github/gh-
 | A `workflow_dispatch` manifest upload must be a manual manifest run (title `MCP manifest`, confirmed with GitHub). Tool-call runs are dispatch runs too, so a token from a call job can't re-register the server or replace its client token | `GitHubAppDispatcher.verify_manifest_run` |
 | Manifest is strict: unknown fields, bad tool names, duplicates, non-positive limits → `422` | `runner_api.Manifest` |
 | A call can only be read by a `workflow_dispatch` run of the registered workflow, on the registered branch, in the same repo (by `repository_id`, so renames are safe) | `runner_api._authorize_call` |
-| **Call bound to its run:** GitHub must confirm the claiming run was started for this call (run title, event, workflow path, repo). A leaked OIDC token from another run can't claim it. Fails closed if GitHub can't be asked | `GitHubAppDispatcher.verify_run` |
+| **Call bound to its run:** GitHub must confirm the claiming run was started for this call (run title with call ID and tool name, event, workflow path, repo). A leaked OIDC token from another run can't claim it, and a run approved under one tool's name can't claim a call to another tool. Fails closed if GitHub can't be asked | `GitHubAppDispatcher.verify_run` |
 | **Gated tools need the `environment` claim**, which GitHub adds only after a reviewer approves | `runner_api._authorize_call` |
 | Each call is claimed once. Only the claiming run can post the result, and a late run after a timeout gets `409` | `store.claim_call`, `post_result` |
+| A call whose client went away (cancelled request, closed connection) is closed as `abandoned`, so it stops counting against `max_concurrent_calls` and a late run gets `409` | `CallBroker.run` |
 | Arguments deleted from the gateway once read | `store.clear_arguments` |
 | Result size capped before parsing; result must be a valid `CallToolResult` with no extra fields | `runner_api.post_result` |
 | Runner refuses a gateway URL that isn't `https://` (except localhost) | `mcp_runner/gateway_client.py` |
@@ -83,7 +85,7 @@ Several ideas come from [GitHub Agentic Workflows](https://github.com/github/gh-
 | **Tool code runs in its own process, which never holds runner credentials.** The action step passes the OIDC request token and `MCP_CLIENT_TOKEN` to `mcp_runner` on stdin and removes them, plus the Actions runtime tokens, from the environment before `exec`. So neither the shell, the supervisor nor the tool process has them in `/proc/<pid>/environ`. The supervisor keeps them in memory, is marked non-dumpable on Linux (no `/proc/<pid>/mem` or `ptrace` by same-user processes), and starts the tool process (`worker.py`) with a clean environment | `action.yml`, `mcp_runner/security.read_credentials`, `harden_process`, `mcp_runner/worker.py` |
 | `MCP_CLIENT_TOKEN` isn't even passed to tool-call jobs, only to manifest jobs | template `mcp.yml` |
 | `actions/checkout` with `persist-credentials: false`, so `GITHUB_TOKEN` isn't left in `.git/config` | template `mcp.yml` |
-| **The runner re-checks everything itself, without trusting the gateway:** the tool must be published by this repo's code and policy, and a gated tool needs its own OIDC token to show the approval environment. This holds even if the gateway is compromised | `mcp_runner/worker._call` |
+| **The runner re-checks everything itself, without trusting the gateway:** the tool must be published by this repo's code and policy, it must be the tool named in the run title (the workflow's `tool` input, which a gated tool requires), and a gated tool needs its own OIDC token to show the approval environment. This holds even if the gateway is compromised | `mcp_runner/worker._call` |
 | `python -P` so files in the repo can't shadow the runner's own modules | `action.yml` |
 | Dependencies installed from `uv.lock` (`--locked`), with a warning if there is no lockfile | `action.yml` |
 
@@ -115,10 +117,11 @@ Every refusal comes back as an MCP tool error with a code in `_meta["mcp-github-
 | -32011 | tool not allowed | runner | Runner refused a tool its own code/policy doesn't publish |
 | -32012 | approval missing | runner | Runner refused a gated tool: its job didn't pass the approval environment |
 | -32013 | result too large | runner | Result over the limit after redaction |
+| -32014 | tool mismatch | runner | The gateway asked for a tool other than the one in the run title, or for a gated tool in a run whose title names no tool |
 
 ## Audit events
 
-`gateway/app/audit.py` writes JSON lines to the `mcp_github_runner.audit` logger: `calls.recovered` (calls marked failed at startup after a restart), `manifest.registered`, `manifest.rejected`, `call.created`, `call.denied`, `call.dispatched`, `call.dispatch_failed`, `call.claimed`, `call.claim_rejected`, `call.completed`, `call.timeout`, `call.run_ended`, `runner.auth_failed`, `client.auth_failed`. They contain IDs, tool names, codes and reasons, never arguments, results or tokens. GitHub's own run logs and the Environment's approval history complete the trail.
+`gateway/app/audit.py` writes JSON lines to the `mcp_github_runner.audit` logger, printed on stdout by default (`GATEWAY_AUDIT_LOG=off` leaves it to your logging config): `calls.recovered` (calls marked failed at startup after a restart), `manifest.registered`, `manifest.rejected`, `call.created`, `call.denied`, `call.dispatched`, `call.dispatch_failed`, `call.claimed`, `call.claim_rejected`, `call.completed`, `call.timeout`, `call.run_ended`, `call.abandoned` (the client went away before the result), `runner.auth_failed`, `client.auth_failed`. They contain IDs, tool names, codes and reasons, never arguments, results or tokens. GitHub's own run logs and the Environment's approval history complete the trail.
 
 ---
 
@@ -127,6 +130,7 @@ Every refusal comes back as an MCP tool error with a code in `_meta["mcp-github-
 These aren't covered, or only partly:
 
 - **A compromised gateway** can read arguments and results as they pass through, give clients fake results, and start *ungated* tools. It can't run gated tools without approval, because the runner checks that itself, and it never sees tool secrets. Run the gateway as sensitive infrastructure. End-to-end encryption between client and runner would close this but isn't built.
+- **Reviewers see the tool name, not the arguments.** Arguments never go through GitHub, so an approval covers "this tool, called by this client", not its exact inputs. Keep gated tools narrow, and validate their arguments in the tool itself.
 - **Prompt injection through tool results** (for example an internal page containing instructions for the agent) is the client's problem to handle. Keep tools narrow, and gate anything with side effects.
 - **No network egress firewall on the runner.** gh-aw puts its agent behind a firewall (AWF) with a domain allowlist. Here, tool code can reach anything the runner's network can. Limit egress with network policy or a proxy (see [self-hosted.md §1](self-hosted.md#outbound-access-the-runner-needs)).
 - **No process sandbox.** Tool code runs as the runner user, and redaction only catches values it knows about. Its process holds no runner credentials, but on a host with `kernel.yama.ptrace_scope=0` it could still attach to the Actions runner's own processes. Keep `ptrace_scope` at 1 or more, and use ephemeral runners and least-privileged credentials. On **Windows** runners, any process of the same user can read another's memory, so the credential isolation is weaker there.

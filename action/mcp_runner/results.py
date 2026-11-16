@@ -8,6 +8,7 @@ from typing import Any
 RUNNER_TOOL_NOT_ALLOWED = -32011
 RUNNER_APPROVAL_MISSING = -32012
 RUNNER_RESULT_TOO_LARGE = -32013
+RUNNER_TOOL_MISMATCH = -32014
 
 
 def error_result(message: str) -> dict[str, Any]:

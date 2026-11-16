@@ -103,7 +103,7 @@ async def test_internal_api_tool_calls_private_service(server, monkeypatch):
 
 # -- CLI: call mode -------------------------------------------------------------
 
-def _call(monkeypatch, tool, arguments, claims=None, extra_env=None):
+def _call(monkeypatch, tool, arguments, claims=None, extra_env=None, expected=None):
     """Run `mcp_runner call` against a mocked gateway; return the posted result."""
     monkeypatch.chdir(TEMPLATE)
     monkeypatch.setenv("MCP_RUNNER_OIDC_TOKEN", fake_jwt(**(claims or {})))
@@ -113,7 +113,9 @@ def _call(monkeypatch, tool, arguments, claims=None, extra_env=None):
         respx.get(f"{GW}/runner/calls/{CALL_ID}").respond(
             json={"call_id": CALL_ID, "tool": tool, "arguments": arguments, "max_result_bytes": 1_000_000})
         posted = respx.post(f"{GW}/runner/calls/{CALL_ID}/result").respond(json={"ok": True})
-        code = main(["call", "--gateway", GW, "--call-id", CALL_ID, "--server", "server.py:mcp"])
+        # The run title names the tool the gateway dispatched, unless a test says otherwise.
+        code = main(["call", "--gateway", GW, "--call-id", CALL_ID, "--server", "server.py:mcp",
+                     "--expected-tool", tool if expected is None else expected])
         assert code == 0
         return json.loads(posted.calls.last.request.content)["result"], posted.calls.last.request
 
@@ -349,3 +351,23 @@ def test_oidc_source_removes_request_credentials():
         assert route.calls.last.request.url.params["audience"] == "aud"
         assert route.calls.last.request.url.params["api-version"] == "2.0"
         assert route.calls.last.request.headers["Authorization"] == "bearer req"
+
+
+def test_runner_refuses_a_tool_other_than_the_one_in_the_run_title(monkeypatch):
+    # A compromised gateway gets a run approved as "add", then asks for the gated tool.
+    result, _ = _call(monkeypatch, "restart_service", {"name": "db"},
+                      claims={"environment": "mcp-approval"}, expected="add")
+    assert result["isError"] is True
+    assert result["_meta"]["mcp-github-runner/denial"]["code"] == -32014
+
+
+def test_runner_refuses_gated_tool_when_the_run_title_names_no_tool(monkeypatch):
+    result, _ = _call(monkeypatch, "restart_service", {"name": "db"},
+                      claims={"environment": "mcp-approval"}, expected="")
+    assert result["isError"] is True
+    assert result["_meta"]["mcp-github-runner/denial"]["code"] == -32014
+
+
+def test_runner_runs_ungated_tool_from_a_workflow_without_tool_input(monkeypatch):
+    result, _ = _call(monkeypatch, "add", {"a": 1, "b": 2}, expected="")
+    assert result["structuredContent"] == {"result": 3}
