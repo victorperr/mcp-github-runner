@@ -49,7 +49,7 @@ runs:
   using: "composite"
   steps:
     # Third-party actions are pinned to a full commit SHA (tag in the comment), like gh-aw's action pinning.
-    - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
+    - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
       with:
         # auto = GitHub cache on GitHub-hosted runners only. Self-hosted runners keep uv's
         # cache on disk, so restoring/saving it through GitHub on every call only adds time.
