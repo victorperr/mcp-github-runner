@@ -2,19 +2,19 @@
 # Versions are the ones the suites were last run with.
 fastmcp==2.14.7
 mcp==1.30.0
-fastapi==0.162.0
-uvicorn[standard]==0.54.0
-httpx==0.28.1
+fastapi==0.165.0
+uvicorn[standard]==0.55.0
+httpx==0.29.0
 PyJWT[crypto]==2.15.1
 cryptography==50.0.2
 jsonschema==4.26.0
 
 pytest==9.2.0
-pytest-asyncio==1.4.1.post1
+pytest-asyncio==1.5.0
 pytest-cov==7.1.0
 respx==0.23.1
 
-ruff==0.17.3
-zizmor==1.32.0
+ruff==0.17.6
+zizmor==1.33.1
 pip-audit==2.10.1
-uv==0.13.7
+uv==0.13.10
